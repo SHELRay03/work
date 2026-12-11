@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@400;500;600;700&family=Noto+Serif+SC:wght@500;600&display=swap" rel="stylesheet" />
   <link rel="icon" href="favicon.svg" type="image/svg+xml" />
-  <link rel="stylesheet" href="style.css?v=20261118-1030" />
+  <link rel="stylesheet" href="style.css?v=20261209-1500" />
   <style>
     #rs-root { max-width: 760px; margin: 0 auto; }
     #rs-root .run-btn { width: 100%; padding: 0.75rem; font-size: 0.95rem; }
@@ -47,6 +47,11 @@
     #rs-root .preview-table td.target, #rs-root .preview-table td.intro {
       color: var(--text-muted, #4d6b5f); font-style: italic;
     }
+    #rs-root .unmatched-table th { background: rgba(224, 122, 95, 0.14); color: #a4503a; }
+    #rs-root .unmatched-table td.miss { color: #a4503a; font-weight: 500; }
+    #rs-root .unmatched-table td.empty { color: var(--text-muted, #4d6b5f); font-style: italic; }
+    #rs-root .unmatched-note { color: #a4503a; font-size: 0.78rem; margin: 0.4rem 0 0; }
+    #rs-root .unmatched-more { color: var(--text-muted, #4d6b5f); font-size: 0.76rem; margin: 0.4rem 0 0; }
     #rs-root .btn-row { display: flex; gap: 0.5rem; margin-top: 0.4rem; }
     #rs-root .btn-row .btn-primary { flex: 1; }
     #rs-root .btn-row .btn-ghost { flex: 0 0 auto; }
@@ -465,8 +470,40 @@ function renderFillPreview(report) {
   html += '</tbody></table>';
   box.innerHTML = html;
 }
+function escapeHtml(s) {
+  return String(s ?? '').replace(/[&<>"']/g, c => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+  })[c]);
+}
 function renderFillReport(report) {
   if (!report) return;
+  const unmatchedItems = Array.isArray(report.unmatched_items) ? report.unmatched_items : [];
+  const shown = unmatchedItems.slice(0, 50);
+  let unmatchedHtml = '';
+  if (unmatchedItems.length) {
+    let rows = '';
+    for (const item of shown) {
+      rows += `<tr>
+        <td class="miss">${escapeHtml(item.source || '')}</td>
+        <td>${escapeHtml(item.gender || '')}</td>
+        <td class="empty">${item.target ? escapeHtml(item.target) : '<i>(空)</i>'}</td>
+        <td class="intro">${escapeHtml(item.intro || '')}</td>
+        <td>${escapeHtml(item.profile || '')}</td>
+      </tr>`;
+    }
+    unmatchedHtml = `
+      <div class="report-box">
+        <h3>未匹配内容（${unmatchedItems.length} 条）</h3>
+        <p class="unmatched-note">以下主清单 Source 在参考清单中未找到对应项，Target 保持原值未填。</p>
+        <table class="preview-table unmatched-table"><thead><tr>
+          <th>Source</th><th>Gender</th><th>Target（原值）</th><th>Intro</th><th>Profile</th>
+        </tr></thead><tbody>${rows}</tbody></table>
+        ${unmatchedItems.length > shown.length
+          ? `<p class="unmatched-more">仅显示前 ${shown.length} 条，其余 ${unmatchedItems.length - shown.length} 条未列出。</p>`
+          : ''}
+      </div>
+    `;
+  }
   fillReportEl.innerHTML = `
     <div class="report-box">
       <h3>填译报告</h3>
@@ -477,6 +514,7 @@ function renderFillReport(report) {
         <span class="col-chip">主清单总行数 ${report.total_rows}</span>
       </div>
     </div>
+    ${unmatchedHtml}
   `;
 }
 function postFill(force=false, previewOnly=false) {

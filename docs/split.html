@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@400;500;600;700&family=Noto+Serif+SC:wght@500;600&display=swap" rel="stylesheet" />
   <link rel="icon" href="favicon.svg" type="image/svg+xml" />
-  <link rel="stylesheet" href="style.css?v=20261118-1030" />
+  <link rel="stylesheet" href="style.css?v=20261209-1500" />
   <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
   <style>
     .split-progress { margin-top: 14px; }
@@ -92,20 +92,20 @@
           </select>
         </label>
         <label><span id="limitLabelText">每行字数上限</span>：
-          <input type="number" id="charLimit" min="2" max="60" value="10" style="width:70px" />
+          <input type="number" id="charLimit" min="2" max="60" value="6" style="width:70px" />
         </label>
         <label id="charUpperLabel" hidden>每行字符上限：
-          <input type="number" id="charUpper" min="0" max="200" value="50" style="width:70px" title="词语言的视觉宽度上限（含空格标点）；填 0 表示不限制，只按词数控制" />
+          <input type="number" id="charUpper" min="0" max="200" value="0" style="width:70px" title="词语言的视觉宽度上限（含空格标点）；填 0 表示不限制，只按词数控制" />
         </label>
         <label>每条行数（容量倍数）：
           <span id="maxLinesValue" style="display:inline-block;min-width:24px;padding:2px 8px;border-radius:5px;background:rgba(255,255,255,.08);text-align:center" title="行数只是容量倍数：一条可容纳 每行预算 × 行数 的字/词，文本不会换行">2 行</span>
-          <span id="cueCapacityValue" style="opacity:.62;font-size:12px;margin-left:4px">≈ 每条 ≤ 20 字</span>
+          <span id="cueCapacityValue" style="opacity:.62;font-size:12px;margin-left:4px">≈ 每条 ≤ 12 字</span>
         </label>
         <label>每批条数：
           <input type="number" id="batchSize" min="1" max="60" value="20" style="width:64px" title="一次发给 AI 的字幕条数，越小越稳但请求更多" />
         </label>
       </div>
-      <p class="lang-tip" id="langTip">日语默认每行 ≤ 10 字，每条 2 行 ≈ 每条 20 字；在助词、句尾、标点等语法边界断句，字幕文本连续不换行。</p>
+      <p class="lang-tip" id="langTip">日语默认每行 ≤ 6 字，每条 2 行 ≈ 每条 12 字；在助词、句尾、标点等语法边界断句，字幕文本连续不换行。</p>
       <div class="actions">
         <button type="button" id="btnSplit">开始分段</button>
       </div>
@@ -162,10 +162,10 @@
     </div>
   </div>
 
-  <script src="srt-core.js?v=20261118-1030"></script>
-  <script src="split-engine.js?v=20261118-1030"></script>
-  <script src="ai.js?v=20261118-1030"></script>
-  <script src="utils.js?v=20261118-1030"></script>
+  <script src="srt-core.js?v=20261209-1500"></script>
+  <script src="split-engine.js?v=20261209-1500"></script>
+  <script src="ai.js?v=20261209-1500"></script>
+  <script src="utils.js?v=20261209-1500"></script>
   <script>
   (function () {
     'use strict';
@@ -181,13 +181,13 @@
     const LANGS = SplitEngine.LANG_CONFIG;
     const LANG_TIP = {
       zh: '中文默认每行 ≤ 12 字，每条 2 行 ≈ 每条 24 字；在标点、连词与短语边界断句，不切开词语。',
-      ja: '日语默认每行 ≤ 10 字，每条 2 行 ≈ 每条 20 字；在助词、句尾、标点等语法边界断句。',
-      ko: '韩语默认每行 ≤ 8 词 / ≤ 20 字符，每条 2 行 ≈ 每条 16 词；在终结语尾、连接语尾断句，不拆开完整单词。',
+      ja: '日语默认每行 ≤ 6 字，每条 2 行 ≈ 每条 12 字；在助词、句尾、标点等语法边界断句。',
+      ko: '韩语默认每行 ≤ 8 词 / ≤ 10 字符，每条 2 行 ≈ 每条 16 词 / 20 字符；在终结语尾、连接语尾断句，不拆开完整单词。',
       th: '泰语默认每行 ≤ 20 音节，每条 2 行 ≈ 每条 40 音节；在短语边界与标点处断句，绝不拆开声调符号。',
       en: '英语默认每行 ≤ 10 词 / ≤ 50 字符，每条 3 行 ≈ 每条 30 词；在连词与从句边界断句，不拆开单词。',
-      es: '西班牙语默认每行 ≤ 10 词 / ≤ 50 字符，每条 3 行 ≈ 每条 30 词；不拆词，¿ / ¡ 与后文成对绑定。',
-      de: '德语默认每行 ≤ 10 词 / ≤ 55 字符，每条 3 行 ≈ 每条 30 词；超长复合词保持完整、允许独占一条。',
-      fr: '法语默认每行 ≤ 10 词 / ≤ 50 字符，每条 3 行 ≈ 每条 30 词；不拆词，窄不换行空格与省文保持完整。',
+      es: '西班牙语默认每行 ≤ 8 词 / ≤ 20 字符，每条 3 行 ≈ 每条 24 词 / 60 字符；不拆词，¿ / ¡ 与后文成对绑定。',
+      de: '德语默认每行 ≤ 8 词 / ≤ 20 字符，每条 3 行 ≈ 每条 24 词 / 60 字符；超长复合词可独占一条，按整条 3 行容量计算，超过整条容量才保持完整不切开。',
+      fr: '法语默认每行 ≤ 8 词 / ≤ 20 字符，每条 3 行 ≈ 每条 24 词 / 60 字符；不拆词，窄不换行空格与省文保持完整。',
     };
 
     const $ = id => document.getElementById(id);

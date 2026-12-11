@@ -1,11 +1,11 @@
-// asset version: 4 — 改动本包请整体 bump
+// asset version: 8 — 改动本包请整体 bump
 // 依赖外部：无（AI 调用通过注入的 chat 函数，默认取全局 zhipuChat）
 // 导出：SplitEngine
 //
 // 字幕「按语言语法分段」核心引擎。
 // - 计数单位按语言区分：东亚按字素（Intl.Segmenter grapheme），拉丁/韩语按词（word）
 // - 双重预算：词语言除词数外再加「字符上限」，取更严者，兼顾单词长短
-// - 条容量 = 每行预算 × 每条行数上限（日语 10字×2行=20字/条，英语 10词×3行=30词/条）。
+// - 条容量 = 每行预算 × 每条行数上限（日语 6字×2行=12字/条，英语 10词×3行=30词/条）。
 //   「行数」只是容量乘数：一条字幕的文本是连续的，不插入换行符 \n。
 // - 分段：调用智谱 GLM 在语法自然边界把超长字幕切成若干「条」，每条 ≤ 容量、尽量均分；
 //   并发批量 + 失败规则兜底。
@@ -21,13 +21,13 @@ const SplitEngine = (() => {
   //   注意：这里不真的插入换行——行数只决定一条能装多少字/词，文本保持连续。
   const LANG_CONFIG = {
     zh: { label: '中文',       unit: 'grapheme', unitName: '字',   limit: 12, charUpper: 0,  maxLinesPerCue: 2, locale: 'zh' },
-    ja: { label: '日语',       unit: 'grapheme', unitName: '字',   limit: 10, charUpper: 0,  maxLinesPerCue: 2, locale: 'ja' },
-    ko: { label: '韩语',       unit: 'word',     unitName: '词',   limit: 8,  charUpper: 20, maxLinesPerCue: 2, locale: 'ko' },
+    ja: { label: '日语',       unit: 'grapheme', unitName: '字',   limit: 6,  charUpper: 0,  maxLinesPerCue: 2, locale: 'ja' },
+    ko: { label: '韩语',       unit: 'word',     unitName: '词',   limit: 8,  charUpper: 10, maxLinesPerCue: 2, locale: 'ko' },
     th: { label: '泰语',       unit: 'grapheme', unitName: '音节', limit: 20, charUpper: 0,  maxLinesPerCue: 2, locale: 'th' },
     en: { label: '英语',       unit: 'word',     unitName: '词',   limit: 10, charUpper: 50, maxLinesPerCue: 3, locale: 'en' },
-    es: { label: '西班牙语',   unit: 'word',     unitName: '词',   limit: 10, charUpper: 50, maxLinesPerCue: 3, locale: 'es' },
-    de: { label: '德语',       unit: 'word',     unitName: '词',   limit: 10, charUpper: 55, maxLinesPerCue: 3, locale: 'de' },
-    fr: { label: '法语',       unit: 'word',     unitName: '词',   limit: 10, charUpper: 50, maxLinesPerCue: 3, locale: 'fr' },
+    es: { label: '西班牙语',   unit: 'word',     unitName: '词',   limit: 8,  charUpper: 20, maxLinesPerCue: 3, locale: 'es' },
+    de: { label: '德语',       unit: 'word',     unitName: '词',   limit: 8,  charUpper: 20, maxLinesPerCue: 3, locale: 'de' },
+    fr: { label: '法语',       unit: 'word',     unitName: '词',   limit: 8,  charUpper: 20, maxLinesPerCue: 3, locale: 'fr' },
   };
 
   const DEFAULT_LIMIT       = Object.fromEntries(Object.entries(LANG_CONFIG).map(([k, v]) => [k, v.limit]));
@@ -44,7 +44,7 @@ const SplitEngine = (() => {
     th: '在机器标点（。！？ , .）之后断开；在词组/短语的自然边界断开（如动词短语与名词短语之间）；泰语没有词间空格，尽量在语义完整的短语后断，绝不要把辅音+元音+声调符号从中间拆开；不要把标点留在行首。',
     en: 'Break at word boundaries and after conjunctions (and / but / or / so) and at clause boundaries; keep phrasal verbs and short phrases (e.g. "in order to", "take off") together; NEVER split a word in the middle; do not leave a preposition or conjunction at the start of a line.',
     es: 'Break at word boundaries and after conjunctions (y / pero / o / porque / sin embargo); keep the inverted opening punctuation "¿" and "¡" together with the text that follows it (never break right after an opening ¿ or ¡); NEVER split a word in the middle.',
-    de: 'Break only at word boundaries, preferably after conjunctions (und / aber / oder / weil / dass); NEVER split a word in the middle. A very long compound noun (e.g. Donaudampfschifffahrtsgesellschaft) is an indivisible atomic unit: keep it whole on one line even if that line ends up longer than the budget — do not insert a hyphen or cut it.',
+    de: 'Break only at word boundaries, preferably after conjunctions (und / aber / oder / weil / dass); NEVER split a word in the middle. A German compound noun (e.g. Donaudampfschifffahrtsgesellschaft) is an indivisible atomic unit: it may occupy a whole cue by itself, and that cue is still measured by the full 3-line capacity. Only when a single compound exceeds the whole cue capacity is it kept intact as an unavoidable exception — never insert a hyphen or cut it.',
     fr: 'Break at word boundaries and after conjunctions (et / mais / ou / parce que); NEVER break at a narrow no-break space (U+202F, U+00A0) — keep "5 %", "M. Dupont", and "? ! ; :" intact; treat elisions like l\'heure / d\'accord / qu\'il as a single word; NEVER split a word in the middle.',
   };
 
@@ -144,6 +144,34 @@ const SplitEngine = (() => {
   // 法语窄不换行空格：禁止在其处断开
   const NOBREAK_SPACE = /[\u00A0\u202F]/;
 
+  // 行首禁用标点（逗号/句号/问号等归属前一句），绝不能留在分句开头。
+  // 西语倒问号/倒叹号 ¿¡ 是「行首合法」的开括号标点，不在此列。
+  const LEADING_PUNCT = /^[.,，、;；:：!?！？)\]】」』》》]/;
+  // 一个 unit 若整段都是这类标点，应归属前一句；用于切点后移判定。
+  const TRAILING_PUNCT = /^[.,，、;；:：!?！？)\]】」』》》]+$/;
+
+  /**
+   * 把「分句开头的禁用标点」搬回上一分句末尾。
+   * 例：["abcdef", ",ghijk"] → ["abcdef,", "ghijk"]。
+   * 用于 AI 返回结果的后处理，保证标点不出现在任何一条的开头。
+   */
+  function fixLeadingPunctuation(lines) {
+    if (!Array.isArray(lines) || lines.length < 2) return lines;
+    const out = lines.map(x => String(x ?? ''));
+    for (let i = 1; i < out.length; i++) {
+      const cur = out[i];
+      if (!cur) continue;
+      const m = cur.match(/^[.,，、;；:：!?！？)\]】」』》》]+/);
+      if (!m) continue;
+      // 若整段都是标点（罕见），不搬空本行，避免产生空条
+      if (m[0].length >= cur.length) continue;
+      const puncts = m[0];
+      out[i - 1] = out[i - 1] + puncts;
+      out[i] = cur.slice(puncts.length).replace(/^[ \t]+/, '');
+    }
+    return out;
+  }
+
   /**
    * 均分切条（规则兜底 / AI 结果不均衡时的重排）。
    * 入参 limit / charUpper 是「条容量」= 每行预算 × 行数上限，由调用方换算后传入。
@@ -221,6 +249,11 @@ const SplitEngine = (() => {
       }
       if (best > start) cut = best;
       if (cut <= start) cut = start + 1;
+
+      // 标点归属前一句：若切点右侧紧邻的是「行首禁用标点」（逗号、句号等），
+      // 把这些标点并入本段末尾，绝不留在下一段开头。
+      // 例：abcdef,ghijk 的切点落在 f 与 , 之间时，应得到 "abcdef," + "ghijk"。
+      while (cut < units.length && TRAILING_PUNCT.test(units[cut].text)) cut++;
 
       const piece = units.slice(start, cut).map(u => u.text).join('').trim();
       if (measure(lang, piece) > 0) lines.push(piece);
@@ -354,7 +387,7 @@ const SplitEngine = (() => {
       (cueCharUpper > 0
         ? `，且每条不超过 ${cueCharUpper} 个字符（含空格与标点，控制视觉宽度；= 每行 ${perLineCharUpper} 字符 × ${maxLines} 行）`
         : '') +
-      '；仅当单个词本身超长时可例外（超长词保持完整、可独占一条并允许超限，绝不切开）。';
+      `；一个不可分割的超长词（如德语复合词）可独占一条，按 ${maxLines} 行容量计算，只有超过整条容量时才允许超限且保持完整（绝不切开）。`;
     return [
       `你是专业的${cfg.label}字幕断句助手。任务：把每条过长的字幕，按${cfg.label}语法在自然的语义/语法边界切成若干「条」独立短字幕，${sizeRule}`,
       '',
@@ -363,9 +396,10 @@ const SplitEngine = (() => {
       '严格要求：',
       '1. 只能把原文切成连续的若干条，拼接后必须与原文逐字一致，禁止增删改任何字符（包括标点和空格）。',
       `2. ${sizeRule}`,
-      cfg.unit === 'word'
+      (cfg.unit === 'word'
         ? '3. 绝不要在一个词的中间断开；词之间的空格要保留。'
-        : '3. 绝不要把标点留在条首；一个字素/音节（如泰语辅音+元音+声调）不可拆开。',
+        : '3. 一个字素/音节（如泰语辅音+元音+声调）不可拆开。') +
+        ' 【所有语言必须遵守】逗号、句号、问号、叹号、分号、冒号、顿号等标点必须归属于它前面的分句，绝不能出现在任何一条的开头——例：abcdef,ghijk 应切成 "abcdef," 与 "ghijk"，不能切成 "abcdef" 与 ",ghijk"。（西语倒问号 ¿、倒叹号 ¡ 属于开标点，可留在条首。）',
       '4. 保持语义完整，优先在停顿处断开。',
       `5. 【最重要】各条长度要尽量平均：先根据总长度决定切几条，再让每条接近「总长度÷条数」。严禁前几条填到上限、最后只剩一两个${unitName}。`,
       `   宁可每条略短，也不要出现悬殊的长短条；${cueCharUpper > 0 ? '同时兼顾词数与字符数，别让长词条超宽；' : ''}在均分前提下就近选择语法停顿处。`,
@@ -487,11 +521,13 @@ const SplitEngine = (() => {
       const sub = subs[i];
       const d = decisions.get(i);
       if (!d) { out.push({ ...sub }); continue; }
-      if (d.lines.length <= 1) {
-        out.push({ ...sub, text: d.lines[0] ?? normalizeLine(sub.text), _srcIndex: sub.index });
+      // 标点不留在条首：把段首的逗号/句号等搬回上一条末尾（AI 与规则结果统一后处理）
+      const lines = fixLeadingPunctuation(d.lines);
+      if (lines.length <= 1) {
+        out.push({ ...sub, text: lines[0] ?? normalizeLine(sub.text), _srcIndex: sub.index });
       } else {
-        // d.lines 已是切好的「条」，每条连续文本（含 \n 会被归一化掉），时间按条数均分
-        out.push(...allocateTiming(sub, d.lines));
+        // lines 已是切好的「条」，每条连续文本（含 \n 会被归一化掉），时间按条数均分
+        out.push(...allocateTiming(sub, lines));
       }
     }
 

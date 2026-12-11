@@ -271,6 +271,7 @@ def fill_localization_checklist(
     merged = []
     matched = 0
     unmatched = 0
+    unmatched_items = []  # 主清单中在参考清单找不到 Source 的条目（保持原样、Target 未填）
 
     for row in main_rows[1:]:
         src = _safe_get(row, main_cols.get('source'))
@@ -290,6 +291,10 @@ def fill_localization_checklist(
         m = ref_map.get(src)
         if m is None:
             unmatched += 1
+            unmatched_items.append({
+                'gender': gender, 'source': src, 'target': existing_target,
+                'intro': main_intro, 'profile': profile,
+            })
             merged.append({
                 'gender': gender, 'source': src, 'target': existing_target,
                 'intro': main_intro, 'profile': profile,
@@ -316,6 +321,7 @@ def fill_localization_checklist(
     report = {
         'matched':   matched,
         'unmatched': unmatched,
+        'unmatched_items': unmatched_items,
         'total_rows': len([r for r in merged if r['source']]),
         'ref_entries': len(ref_map),
         'columns_main': main_cols,

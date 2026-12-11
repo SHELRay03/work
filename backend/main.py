@@ -451,20 +451,20 @@ def reorganize_job(job_id: str):
 
 # ============================ 剪映草稿 ============================
 
-@app.post("/api/jianying/generate")
-async def jianying_generate(
-    mode: str = Form(default="upload"),
-    files: list[UploadFile] = File(default=[]),
-    rels: list[str] = Form(default=[]),
-    groups: list[str] = Form(default=[]),
-    video_dir: str = Form(default=""),
-    subtitle_dir: str = Form(default=""),
-    draft_folder: str = Form(default=""),
-    name_prefix: str = Form(default=""),
-    subtitle_dir_en: str = Form(default=""),
-    subtitle_dir_zh: str = Form(default=""),
-    ep_filter: str = Form(default=""),
-):
+# 剪映批量生成时前端按「每个文件 = rels + files + groups 三个字段」提交，
+# 全部集动辄几百集 → 普通字段数轻易超过 Starlette 默认 max_fields=1000。
+# 因此这两个端点手动解析表单，显式提高上限（不再走 FastAPI 的默认 1000）。
+# 前端仍是每文件 3 字段，无需改动；如需更多集数只需调大这两个值。
+JY_MAX_FIELDS = 100000   # 普通表单字段（rels / groups 等）上限
+JY_MAX_FILES = 100000    # 上传文件字段（files）上限
+
+
+async def _parse_jianying_form(request: Request):
+    """手动解析剪映表单并放开字段/文件数上限，返回 (form, uploads)。"""
+    form = await request.form(max_fields=JY_MAX_FIELDS, max_files=JY_MAX_FILES)
+    files = form.getlist("files")
+    rels = [str(x) for x in form.getlist("rels")]
+    groups = [str(x) for x in form.getlist("groups")]
     if groups and len(groups) == len(files):
         uploads = [(g or "video", rel or up.filename or "unnamed", up.file)
                    for up, rel, g in zip(files, rels, groups)]
@@ -472,6 +472,20 @@ async def jianying_generate(
         # 旧格式兼容：无 groups 时全部归 video
         uploads = [(rel or up.filename or "unnamed", up.file)
                    for up, rel in zip(files, rels)]
+    return form, uploads
+
+
+@app.post("/api/jianying/generate")
+async def jianying_generate(request: Request):
+    form, uploads = await _parse_jianying_form(request)
+    mode = str(form.get("mode") or "upload")
+    video_dir = str(form.get("video_dir") or "")
+    subtitle_dir = str(form.get("subtitle_dir") or "")
+    draft_folder = str(form.get("draft_folder") or "")
+    name_prefix = str(form.get("name_prefix") or "")
+    subtitle_dir_en = str(form.get("subtitle_dir_en") or "")
+    subtitle_dir_zh = str(form.get("subtitle_dir_zh") or "")
+    ep_filter = str(form.get("ep_filter") or "")
     result = jy.generate(mode, uploads, video_dir, subtitle_dir,
                          draft_folder, name_prefix,
                          subtitle_dir_en, subtitle_dir_zh,
@@ -482,23 +496,14 @@ async def jianying_generate(
 
 
 @app.post("/api/jianying/inspect")
-async def jianying_inspect(
-    mode: str = Form(default="upload"),
-    files: list[UploadFile] = File(default=[]),
-    rels: list[str] = Form(default=[]),
-    groups: list[str] = Form(default=[]),
-    video_dir: str = Form(default=""),
-    subtitle_dir: str = Form(default=""),
-    subtitle_dir_en: str = Form(default=""),
-    subtitle_dir_zh: str = Form(default=""),
-):
+async def jianying_inspect(request: Request):
     """只扫描目录返回集号统计，不生成草稿。供前端预览和范围选择用。"""
-    if groups and len(groups) == len(files):
-        uploads = [(g or "video", rel or up.filename or "unnamed", up.file)
-                   for up, rel, g in zip(files, rels, groups)]
-    else:
-        uploads = [(rel or up.filename or "unnamed", up.file)
-                   for up, rel in zip(files, rels)]
+    form, uploads = await _parse_jianying_form(request)
+    mode = str(form.get("mode") or "upload")
+    video_dir = str(form.get("video_dir") or "")
+    subtitle_dir = str(form.get("subtitle_dir") or "")
+    subtitle_dir_en = str(form.get("subtitle_dir_en") or "")
+    subtitle_dir_zh = str(form.get("subtitle_dir_zh") or "")
     result = jy.inspect(mode, uploads, video_dir, subtitle_dir,
                         subtitle_dir_en, subtitle_dir_zh)
     if "error" in result:
